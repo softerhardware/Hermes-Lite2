@@ -69,9 +69,9 @@ set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_
 # Resolve rtl includes (clk_config.vh, cic_fir_coefs.vh)
 set_global_assignment -name SEARCH_PATH ../../rtl
 set_global_assignment -name SEARCH_PATH ../../rtl/radio_openhpsdr1
-# At 232e16b seed 1 meets timing (worst +0.043 ns, clock_txoutputfast, as in
-# every build; +0.259 ns on clock_153p6MHz, +1.04 ns on clock_76p8MHz).
-# Seed 2 fails clock_153p6MHz by -0.223 ns, from a mixer's state to its own
-# NCO's phase accumulator (nco2 angle1). 20,339 LEs (91%), 62/66 M9K,
-# 86/132 multipliers.
+# At 0f65185 (nco2 increment registered, 123-tap FIR) seeds 1 and 2 both meet
+# timing: worst +0.047 / +0.043 ns (clock_txoutputfast, as in every build),
+# +0.284 / +0.281 ns on clock_153p6MHz, +1.08 / +1.22 ns on clock_76p8MHz.
+# 20,564 / 20,490 LEs (92%), 62/66 M9K, 86/132 multipliers. Before the nco2
+# change (232e16b) seed 2 failed clock_153p6MHz by -0.223 ns.
 set_global_assignment -name SEED 1
