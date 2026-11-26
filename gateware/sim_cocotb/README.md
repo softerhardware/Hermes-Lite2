@@ -23,7 +23,8 @@ shared by the Ethernet benches).
 and transmit interpolation paths of `hl2b5up_main`; see `rx_chain/README.md`
 and `tx_chain/README.md`.  `many_rx` runs the production `radio.v` with up to
 12 receivers, full or CIC-only chain; see `many_rx/README.md`.  `adc_meter` tests the ADC
-clip count and peak meter; see `adc_meter/README.md`.
+clip count and peak meter; see `adc_meter/README.md`.  `cic_s1` checks the first
+CIC of the cicrx and cicfir receivers bit for bit; see `cic_s1/README.md`.
 
 ## Setting up the environment
 
