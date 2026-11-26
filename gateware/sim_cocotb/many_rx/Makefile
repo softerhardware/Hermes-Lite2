@@ -63,6 +63,8 @@ VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/receiver_ciconly.v
 VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/cic_fir_shared.v
 COMPILE_ARGS += +define+CIC_SHARED=1 +define+CIC_FIR=1
 COMPILE_ARGS += +incdir+$(TOPDIR)/radio_openhpsdr1
+# The coefficients are an include, which Verilator's build does not track.
+CUSTOM_COMPILE_DEPS += $(TOPDIR)/radio_openhpsdr1/cic_fir_coefs.vh
 else
 $(error CHAIN must be full, cic, cicshared or cicfir)
 endif
