@@ -74,4 +74,7 @@ set_global_assignment -name SEARCH_PATH ../../rtl/radio_openhpsdr1
 # +0.284 / +0.281 ns on clock_153p6MHz, +1.08 / +1.22 ns on clock_76p8MHz.
 # 20,564 / 20,490 LEs (92%), 62/66 M9K, 86/132 multipliers. Before the nco2
 # change (232e16b) seed 2 failed clock_153p6MHz by -0.223 ns.
+# At f8e3683 (75.18, CW=1) seed 1 meets timing: worst +0.043 ns
+# (clock_txoutputfast), +0.301 ns on clock_153p6MHz, +0.688 ns on clock_76p8MHz,
+# 20,474 LEs (92%).
 set_global_assignment -name SEED 1
