@@ -33,8 +33,12 @@ async def test_bit_exact(dut):
     hv = int(dut.hold_violations.value)
     assert hv == 0, f"outputs changed {hv} times between strobes"
 
+    # After the stimulus the bench drives 0, and the later integrators keep
+    # integrating the earlier ones, so model the zeros too.
     si, sq = model.stimulus()
-    i4i, i4q = model.integrators(si), model.integrators(sq)
+    pad = np.zeros(int(clk[-1]) + model.R + 1 - len(si) + 1, dtype=np.int64)
+    i4i = model.integrators(np.concatenate((si, pad)))
+    i4q = model.integrators(np.concatenate((sq, pad)))
     n = len(i4i)
 
     def sample(i4, d):
@@ -42,8 +46,6 @@ async def test_bit_exact(dut):
         out = np.zeros(len(idx), dtype=np.int64)
         ok = (idx >= 0) & (idx < n)
         out[ok] = i4[idx[ok]]
-        # past the stimulus the input is 0, so the integrators hold
-        out[idx >= n] = i4[-1] if n else 0
         return model.combs(out)
 
     matches = []
