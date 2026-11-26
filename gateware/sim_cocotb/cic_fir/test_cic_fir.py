@@ -170,13 +170,14 @@ async def test_saturation(dut):
 
 
 # Tones on 187.5 Hz bins (192 kHz / 1024), so a 1024-point FFT needs no window.
-PASS_KHZ = [9.375, 30.0, 49.875, 60.0, 69.9375, 75.0]
-# The first four are FIR images; the last two are the second CIC's images next to
-# its first null (960 kHz -60 and +75 kHz), about -89 dBc. Those sit near one LSB
+PASS_KHZ = [9.375, 30.0, 49.875, 69.9375, 75.0, 79.875]
+# The first four are FIR images (the first at the stopband edge, 192 - 80 kHz);
+# the last two are the second CIC's images next to its first null (960 kHz -60
+# and +80 kHz), -89 and -83 dBc by design. Those sit near one LSB
 # of the CIC's 18-bit output, so they get full-scale inputs and only have to read
 # below -80 dBc and above zero. The bit-exact comparison is the real check of the
 # arithmetic; design.py covers the response of the whole chain.
-ALIAS_KHZ = [117.0, 151.875, 222.0, 324.0, 900.0, 1035.0]   # fold to -75, -40.1, +30, -60, -60, +75
+ALIAS_KHZ = [112.125, 151.875, 222.0, 324.0, 900.0, 1039.875]   # fold to -79.9, -40.1, +30, -60, -60, +79.9
 
 
 @cocotb.test()

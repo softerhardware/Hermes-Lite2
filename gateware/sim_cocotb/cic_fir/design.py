@@ -20,8 +20,8 @@ import scipy.signal as ss
 FS_ADC = 76.8e6
 FS_IN = 960e3          # FIR input rate (second CIC output)
 DEC = 5
-FP = 75e3              # passband edge
-NTAPS = 109            # odd, symmetric
+FP = 80e3              # passband edge
+NTAPS = 123            # odd, symmetric; S * NTAPS + 5 <= 400 clocks and NTAPS + 5 <= 128 delay-line words
 CBITS = 18             # signed coefficient width (one 18x18 multiplier per MAC unit)
 # Gain. The old chain (cic_s2 R=25 into 24 bits) gives out = x_s1 * 64 * 25^4 / 2^19.
 # The new second CIC gives x_s1 * 5^4 / 2^10 at 18 bits, so the FIR must add the rest.
@@ -47,7 +47,9 @@ def cic_chain(f):
 
 def design():
     bands = [0, FP, 192e3 - FP, 192e3 + FP, 384e3 - FP, FS_IN / 2]
-    h = ss.remez(NTAPS, bands, [1, 0, 0], weight=[1, 30, 30], fs=FS_IN, maxiter=200)
+    # Stopband weight 1000: +0.13 dB passband ripple buys 10-15 dB more rejection
+    # below 60 kHz than weight 30 (at 75-80 kHz the second CIC's image sets the floor).
+    h = ss.remez(NTAPS, bands, [1, 0, 0], weight=[1, 1000, 1000], fs=FS_IN, maxiter=400)
     h = h / h.sum()
     # Largest shift that keeps every coefficient inside CBITS signed.
     peak = np.max(np.abs(h)) * FIR_GAIN

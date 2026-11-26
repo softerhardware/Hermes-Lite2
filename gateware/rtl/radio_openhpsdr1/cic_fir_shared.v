@@ -8,7 +8,7 @@
 // cic_s2_shared's R=25 CIC alone leaves about +-35 kHz free of aliases. Here
 // the CIC decimates only to 960 kHz, where its images fall far from the band,
 // and the FIR (cic_fir_coefs.vh, from sim_cocotb/cic_fir/design.py) removes
-// everything that would fold onto +-75 kHz at 192 kHz. The output level
+// everything that would fold onto +-80 kHz at 192 kHz. The output level
 // matches cic_s2_shared's.
 //
 // Second CIC. Same scheme as cic_s2_shared: in_strobe (strobe1 of receiver 0,
@@ -20,14 +20,15 @@
 // rounded to 18 bits: x * 625 / 1024.
 //
 // FIR. Each unit owns S streams, keeps the last 128 samples of each in one
-// M9K, and has one 18x18 multiplier. All units step through the taps in
+// M9K (so FIR_NTAPS <= 123: the 5 samples written during a run must not
+// overwrite one being read), and has one 18x18 multiplier. All units step through the taps in
 // lockstep and share one coefficient table. Every 5th CIC output starts a run
 // of S * FIR_NTAPS clocks, and out_strobe follows the last stream's result.
 //
 // Output timing. out_data holds each result until the next run overwrites
 // it, at least FIR_NTAPS clocks after the next run starts; the next run starts
 // 400 clocks after this one. With NS=24 (S=3) the earliest overwrite comes
-// about 180 clocks after out_strobe, and radio.v reads all receivers within
+// 153 clocks after out_strobe (123 taps), and radio.v reads all receivers within
 // 2*NR clocks of it.
 
 module cic_fir_shared #(
