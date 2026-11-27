@@ -77,4 +77,10 @@ set_global_assignment -name SEARCH_PATH ../../rtl/radio_openhpsdr1
 # At f8e3683 (75.18, CW=1) seed 1 meets timing: worst +0.043 ns
 # (clock_txoutputfast), +0.301 ns on clock_153p6MHz, +0.688 ns on clock_76p8MHz,
 # 20,474 LEs (92%).
+# At 7db2254 (fine sine ROM output registered) seed 1: +0.586 ns on
+# clock_153p6MHz, +1.087 ns on clock_76p8MHz, worst still +0.043 ns
+# (clock_txoutputfast), 20,497 LEs, 62/66 M9K. With every clock 5% faster it
+# still meets timing on both AD9866 clocks: the worst 153.6 MHz paths are then
+# the AD9866 input pins (+0.276 ns), and no register-to-register path is
+# within 0.5 ns. Only the Ethernet pins fail (phy_rx_dv, phy_tx_en).
 set_global_assignment -name SEED 1
