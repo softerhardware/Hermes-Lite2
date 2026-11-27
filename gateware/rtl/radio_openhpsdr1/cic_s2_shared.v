@@ -108,12 +108,28 @@ module cic_s2_lane #(
   reg signed [17:0] x = 18'sd0;
   reg              upd_dec = 1'b0;
 
+  // Unpacked so the input select is a plain mux on rd_idx. Written as
+  // in_data[rd_idx*18 +: 18], Quartus builds a multiplier and a shifter; the
+  // same select in cic_fir_shared.v was its slowest clock_76p8MHz path with
+  // every clock 10% faster.
+  wire [17:0] in_w [0:(1<<AW)-1];
+  genvar g;
+  generate
+    for (g = 0; g < (1 << AW); g = g + 1) begin: IN_SEL
+      if (g < L) begin: USED
+        assign in_w[g] = in_data[g*18 +: 18];
+      end else begin: UNUSED
+        assign in_w[g] = 18'd0;          // never written back: upd is low
+      end
+    end
+  endgenerate
+
   always @(posedge clock) begin
     iq      <= imem[rd_idx];
     upd     <= rd_slot;
     upd_idx <= rd_idx;
     upd_dec <= dec_frame;
-    x       <= in_data[rd_idx*18 +: 18];
+    x       <= in_w[rd_idx];
   end
 
   wire signed [36:0] i1 = iq[36:0];
