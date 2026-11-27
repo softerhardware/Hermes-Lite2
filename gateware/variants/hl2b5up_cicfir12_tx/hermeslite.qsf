@@ -88,4 +88,7 @@ set_global_assignment -name SEARCH_PATH ../../rtl/radio_openhpsdr1
 # (clock_txoutputfast), 20,260 LEs (91%), 62/66 M9K. With every clock 10%
 # faster, both AD9866 clocks meet timing apart from the AD9866 input pins
 # (-0.006 ns on 153.6 MHz); 76.8 MHz keeps +1.153 ns.
+# At f4db7a2 (75.19, the same RTL) seed 1: worst +0.047 ns (clock_txoutputfast),
+# +0.586 ns on clock_153p6MHz, +1.503 ns on clock_76p8MHz, hold +0.144 ns,
+# 20,238 LEs (91%), 62/66 M9K.
 set_global_assignment -name SEED 1
