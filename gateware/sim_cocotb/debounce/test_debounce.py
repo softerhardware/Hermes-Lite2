@@ -19,6 +19,7 @@ every run reports all tests passing and any change in behaviour shows up as a
 failure. test_keying_metrics logs the numbers compared in README.md.
 """
 
+import math
 import os
 import random
 
@@ -233,6 +234,111 @@ def keying(seed, elements=150, spikes=False):
     return samples, marks
 
 
+# --------------------------------------------- key jack RC filter (board)
+#
+# hermeslite build9, sheet InputOutput: CN4 tip -> R78 100R -> FPGA pin 91,
+# with R76 2.2k to +3.3V and C72 1uF to ground at the pin (ring: R77/R75/C71,
+# pin 90). The FPGA's weak pull-up is off. A closed key pulls the pin to
+# 3.3 * 100 / 2300 = 0.14 V with tau = (100 || 2200) * 1uF = 96 us; an open key
+# lets it rise through 2.2k, tau = 2.2 ms. Cyclone IV 3.3-V LVCMOS switches
+# somewhere between VIL max 0.8 V and VIH min 1.7 V, with no hysteresis.
+
+RC_DT = 0.01                      # ms per step of the analog model
+RC_VDD, RC_RPU, RC_RS, RC_C = 3.3, 2200.0, 100.0, 1e-6
+RC_VLO = RC_VDD * RC_RS / (RC_RS + RC_RPU)
+RC_TAU_CLOSED = RC_RS * RC_RPU / (RC_RS + RC_RPU) * RC_C * 1e3     # ms
+RC_TAU_OPEN = RC_RPU * RC_C * 1e3                                  # ms
+RC_VTH = float(os.environ.get("RC_VTH", "1.25"))
+
+# Bounce profiles: mean length (ms) of the open gaps and of the re-contacts
+# inside a bounce burst. The bursts last 0 to 6 ms as before. These are
+# models, not measurements of a key.
+RC_PROFILES = {
+    "short": (0.1, 0.1),          # sub-millisecond chatter
+    "long": (0.6, 0.3),           # open gaps often longer than the RC hides
+}
+
+
+def contact_keying(seed, profile, elements=150, spikes=False):
+    """Key contact (1 = closed) every RC_DT ms, with bounce, and per element
+    the first contact and first opening in ms. Spikes: isolated 1 ms closures
+    while the key is up and 1 ms openings while it is down."""
+    rng = random.Random(seed)
+    gap_mean, touch_mean = RC_PROFILES[profile]
+    steps = lambda ms: max(1, int(round(ms / RC_DT)))
+    out, marks = [0] * steps(30), []
+
+    def burst(level, length_ms):
+        """Segments alternating from the new level, open ones gap_mean long
+        on average and closed ones touch_mean, for length_ms in all."""
+        body, t, v = [], 0.0, level
+        while t < length_ms:
+            d = min(rng.expovariate(1 / (touch_mean if v else gap_mean)), length_ms - t)
+            body += [v] * steps(d)
+            t += d
+            v = 1 - v
+        return body
+
+    for _ in range(elements):
+        for level in (1, 0):
+            t_ms = len(out) * RC_DT
+            if level:
+                press = t_ms
+            else:
+                release = t_ms
+            b = rng.uniform(0, 6)
+            edge = burst(level, b) if b > 0.05 else []
+            length = rng.uniform(12, 60)     # fractional: events at any sample phase
+            body = [level] * (steps(length) - len(edge))
+            if spikes and length > 20:
+                for _ in range(rng.randint(0, 2)):
+                    k = steps(rng.uniform(8, length - 9))
+                    body[k:k + steps(1)] = [1 - level] * steps(1)
+            out += edge + body
+        marks.append((press, release))
+    out += [0] * steps(30)
+    return out, marks
+
+
+def rc_pin(contact, vth=None):
+    """pb as the FPGA sees it (1 = pin below threshold) every RC_DT ms."""
+    vth = RC_VTH if vth is None else vth
+    ac = math.exp(-RC_DT / RC_TAU_CLOSED)
+    ao = math.exp(-RC_DT / RC_TAU_OPEN)
+    v, pb = RC_VDD, []
+    for c in contact:
+        v = RC_VLO + (v - RC_VLO) * ac if c else RC_VDD + (v - RC_VDD) * ao
+        pb.append(1 if v < vth else 0)
+    return pb
+
+
+def rc_keying(seed, profile, spikes=False, vth=None):
+    """One pb sample per 1 ms msec_pulse, at a random phase, from the RC
+    model; marks become the index of the first sample at or after each event."""
+    contact, marks = contact_keying(seed, profile, spikes=spikes)
+    pin = rc_pin(contact, vth)
+    per = int(round(1 / RC_DT))
+    phase = random.Random(seed + 1000).randrange(per)
+    samples = pin[phase::per]
+    idx = lambda t_ms: max(0, math.ceil((t_ms / RC_DT - phase) / per))
+    return samples, [(idx(p), idx(q)) for p, q in marks], marks, phase * RC_DT
+
+
+def rc_metrics(out, marks_ms, phase_ms):
+    """Like keying_metrics, but delays and width errors in ms from the
+    contact events themselves; sample i is taken at phase_ms + i ms."""
+    rises = [i for i in range(len(out)) if out[i] and (i == 0 or not out[i - 1])]
+    falls = [i for i in range(1, len(out)) if not out[i] and out[i - 1]]
+    extra = len(rises) + len(falls) - 2 * len(marks_ms)
+    if extra:
+        return {"extra_edges": extra}
+    t = lambda i: phase_ms + i
+    return {"extra_edges": 0,
+            "press": [t(r) - p for r, (p, _) in zip(rises, marks_ms)],
+            "release": [t(f) - q for f, (_, q) in zip(falls, marks_ms)],
+            "width": [(f - r) - (q - p) for r, f, (p, q) in zip(rises, falls, marks_ms)]}
+
+
 def keying_metrics(out, marks):
     """Delays and width errors, pairing output edges with keyed elements."""
     rises = [i for i in range(len(out)) if out[i] and (i == 0 or not out[i - 1])]
@@ -384,6 +490,32 @@ async def test_keying_metrics(dut):
             sum(m["press"]) / len(m["press"]), min(m["release"]),
             max(m["release"]), sum(m["release"]) / len(m["release"]),
             min(m["width"]), max(m["width"]))
+
+
+@cocotb.test()
+async def test_rc_keying_metrics(dut):
+    """150 elements through the key jack's RC filter (threshold RC_VTH, two
+    bounce profiles, with and without 1 ms spikes), sampled every 1 ms: the
+    RTL matches its model, and the numbers are logged (README, RC section).
+    Delays run from the first contact of an edge, in ms."""
+    await setup(dut)
+    for profile in RC_PROFILES:
+        for spikes in (False, True):
+            samples, _, marks_ms, phase = rc_keying(1, profile, spikes)
+            got = await drive(dut, samples)
+            assert got == run_model(samples), (profile, spikes)
+            m = rc_metrics(got, marks_ms, phase)
+            tag = f"RCMETRICS {TRACE_LABEL} vth={RC_VTH} {profile} spikes={spikes}"
+            if m["extra_edges"]:
+                dut._log.info("%s extra_edges=%d", tag, m["extra_edges"])
+                continue
+            mean = lambda v: sum(v) / len(v)
+            dut._log.info(
+                "%s extra_edges=0 press=%.2f..%.2f ms (mean %.2f) release=%.2f..%.2f "
+                "ms (mean %.2f) width=%+.2f..%+.2f ms", tag, min(m["press"]),
+                max(m["press"]), mean(m["press"]), min(m["release"]),
+                max(m["release"]), mean(m["release"]), min(m["width"]),
+                max(m["width"]))
 
 
 # ---------------------------------------------------------------- scenarios

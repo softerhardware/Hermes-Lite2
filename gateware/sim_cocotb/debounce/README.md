@@ -66,9 +66,10 @@ Each design has a pulse-level Python model.
 | `test_width_not_shortened` | the 150 elements without spikes: every press has the same delay, and no element comes out shorter than keyed |
 | `test_keying_metrics`, `test_single_sample_glitch` | log the numbers below |
 | `test_dump_scenarios` | six hand-made key sequences through the RTL, checked against the model, written to `traces_<dut>.json` |
+| `test_rc_keying_metrics` | 150 elements through the key jack's RC filter (see below), RTL against model, numbers logged |
 
 The property tests are marked `expect_fail` for a design that lacks the
-property, so every design reports all 11 tests passing. A design that gains or
+property, so every design reports all 12 tests passing. A design that gains or
 loses a property shows up as a failure.
 
 The keying stimulus uses key-down and key-up times of 12 to 60 ms; a dit at
@@ -141,6 +142,69 @@ which is where the negative width error comes from.
 `msec_pulse` comes from `control.v`, where the quarter-millisecond counter
 reloads to 625 and so has a period of 626 cycles of the 2.5 MHz control clock.
 Each "millisecond" is therefore 1.0016 ms. That is not modelled here.
+
+## The key jack's RC filter
+
+The tests above feed the debouncer 1 ms samples directly. On the board
+(hermeslite build9, sheet InputOutput) each key line has a filter first:
+
+```
+CN4 tip  (2) ──┬── R78 100Ω ──┬── FPGA pin 91 (io_phone_tip)
+               │              ├── R76 2.2kΩ ── +3.3V
+            D8 SM05 (ESD)     └── C72 1µF ── GND
+CN4 ring (3) ── R77 / R75 / C71 the same → pin 90 (io_phone_ring)
+```
+
+The FPGA's weak pull-up is off on both pins (fitter report). A closed key
+pulls the pin to 0.14 V with τ = 96 µs; an open key lets it rise through
+2.2 kΩ, τ = 2.2 ms. Cyclone IV 3.3-V LVCMOS switches somewhere between
+0.8 V and 1.7 V, with no hysteresis. So:
+
+| Threshold | Press seen after | Release seen after the last contact | Open gap that never reaches the pin | Shortest closure that does |
+| --- | --- | --- | --- | --- |
+| 0.8 V | 0.15 ms | 0.51 ms | under 0.6 ms | 0.2 ms |
+| 1.25 V | 0.10 ms | 0.94 ms | under 1.0 ms | 0.2 ms |
+| 1.7 V | 0.06 ms | 1.49 ms | under 1.5 ms | 0.1 ms |
+
+`test_rc_keying_metrics` builds the contact waveform at 10 µs steps, runs it
+through this RC and threshold (`RC_VTH`, default 1.25 V), and samples it every
+1 ms at a random phase. Element lengths are fractional, so edges land at every
+phase of the sample tick. Bounce bursts last 0 to 6 ms as before, made of
+alternating open gaps and re-contacts with exponential lengths:
+
+* `short`: gaps and re-contacts 0.1 ms on average (sub-millisecond chatter).
+* `long`: gaps 0.6 ms and re-contacts 0.3 ms on average, so many gaps outlast
+  the RC.
+
+Both are models; no key has been measured. Delays here are in ms from the
+first contact of each edge, including the sample phase.
+
+Seed 1, 150 elements, threshold 1.25 V, no spikes:
+
+| Design | `short`: extra edges | press delay, mean (range) | width error | `long`: extra edges | press delay, mean (range) |
+| --- | --- | --- | --- | --- | --- |
+| committed | 0 | 1.72 ms (1.11–2.56) | −0.7 to +6.1 ms | 120 | n/a |
+| comment's intent (`fixed`) | 0 | 0.72 ms (0.11–1.56) | +0.3 to +7.1 ms | 0 | 0.91 ms (0.13–4.47) |
+| confirm 2, lock out 6 | 0 | 1.74 ms (1.11–3.79) | −0.2 to +7.1 ms | 0 | 2.19 ms (1.13–7.06) |
+| integrator 0..4 | 0 | 3.72 ms (3.11–4.56) | +0.3 to +7.1 ms | 0 | 4.56 ms (3.13–9.06) |
+| equal delay D=1, CONFIRM | 0 | 2.72 ms (2.11–3.56) | +0.3 to +7.1 ms | 16 | n/a |
+| equal delay D=3, CONFIRM | 0 | 4.72 ms (4.11–5.56) | +0.3 to +7.1 ms | 0 | 4.94 ms (4.13–10.06) |
+
+- The RC already removes press-bounce gaps, so on `short` chatter every
+  design's width error is the release re-contacts (up to the 6 ms burst), and
+  the designs differ only in latency. `fixed` is the fastest.
+- The committed module's extra edges need gaps longer than the RC hides:
+  none on `short` at 1.25 V or 1.7 V, 16 at 0.8 V; 52 to 172 on `long`.
+- Equal delay gains nothing on width here and costs latency; on `long` it
+  needs D=3.
+- 1 ms spikes (closures while up, openings while down) are long enough to
+  pass the RC. Only `run` and `integ` reject them (2 to 26 extra edges); the
+  others give 100 to 300.
+
+Other thresholds (`RC_VTH=0.8`, `1.7`) move the numbers by a few tenths of a
+millisecond, as the table above suggests. The full sweep of the four designs
+and equal delay D=1..4 at all three thresholds is reproduced with, per design,
+`RC_VTH=<v> COCOTB_TEST_FILTER=test_rc_keying_metrics make DUT=<dut>`.
 
 These are simulation results. Nothing here has been measured on a radio.
 
