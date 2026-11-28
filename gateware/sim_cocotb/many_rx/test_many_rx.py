@@ -611,3 +611,141 @@ async def test_transmit_through_radio(dut):
     after = await capture_dac(dut, 8192)
     dut._log.info("after PTT release: DAC words %d..%d", int(after.min()), int(after.max()))
     assert np.all(after == 0), "DAC is not silent after PTT release"
+
+
+# ------------------------------------------------------------ TX sequencing
+
+CMDA_CWHANG = 0x10
+QMS = FS // 4000                   # tb quarter-ms pulse period, clocks
+CW_FULL = 0x4d800 >> 4             # tx_cwlevel at the top of the CW ramp, >> 4
+RF_FLOOR_DB = -60.0                # "RF present" threshold, dB below the CW peak
+
+# name: (tx_buffer_latency ms, ptt_hang ms, cw_hang ms, events)
+# events: (time ms from the scenario start, signal, value); signals are
+# "key" (ext_keydown_in), "ptt" (ext_ptt_in) and "host" (host PTT with audio,
+# tx_run). Each scenario runs from idle and is followed by 'tail' ms.
+SEQ_SCENARIOS = {
+    "key_L20":        (20, 12, 0, [(1, "key", 1), (26, "key", 0)], 30),
+    "key_L10_hang10": (10, 12, 10, [(1, "key", 1), (16, "key", 0)], 30),
+    "key_L0":         (0, 12, 0, [(1, "key", 1), (11, "key", 0)], 10),
+    "ptt_leads_key":  (10, 12, 0, [(1, "ptt", 1), (6, "key", 1), (16, "key", 0),
+                                   (21, "ptt", 0)], 10),
+    "ptt_with_key":   (10, 12, 0, [(1, "ptt", 1), (1, "key", 1), (11, "ptt", 0),
+                                   (11, "key", 0)], 10),
+    "host_ssb_hang12": (10, 12, 0, [(1, "host", 1), (21, "host", 0)], 25),
+    "host_ssb_nohang": (10, 31, 0, [(1, "host", 1), (21, "host", 0)], 10),
+}
+SEQ_SIGNALS = {"key": "ext_keydown_in", "ptt": "ext_ptt_in", "host": "tx_run"}
+
+
+def parse_seq_log(path, t0, t1):
+    """Edges, RF bursts and block peaks between t0 and t1 ns."""
+    edges, bursts, blocks = [], [], []
+    for line in open(path):
+        f = line.split()
+        t = float(f[1])
+        if not t0 <= t < t1:
+            continue
+        if f[0] == "E":
+            edges.append((t, f[2], int(f[3])))
+        elif f[0] == "R":
+            bursts.append((t, f[2]))
+        elif f[0] == "B":
+            blocks.append((t, int(f[2])))
+    return edges, bursts, blocks
+
+
+def seq_measure(edges, bursts, blocks):
+    """Amplifier enable (EXTTR) against the DAC output, for one scenario."""
+    ext = [(t, v) for t, n, v in edges if n == "EXTTR"]
+    on = [t for t, v in ext if v == 1]
+    off = [t for t, v in ext if v == 0]
+    starts = [t for t, k in bursts if k == "START"]
+    stops = [t for t, k in bursts if k == "STOP"]
+    peak = max((p for _, p in blocks), default=0)
+    m = {"exttr_on_ns": on, "exttr_off_ns": off, "rf_start_ns": starts,
+         "rf_stop_ns": stops, "peak": peak}
+    if not (on and off and starts and stops):
+        return m
+    m["lead_us"] = (starts[0] - on[0]) / 1e3        # + : enable before RF
+    m["lag_us"] = (off[-1] - stops[-1]) / 1e3        # + : RF stops before enable
+    floor = peak * 10 ** (RF_FLOOR_DB / 20)
+    loud = [t for t, p in blocks if p > floor]
+    m["loud_first_ns"], m["loud_last_ns"] = loud[0] - 2500, loud[-1]   # block start, end
+    m["loud_lead_us"] = (m["loud_first_ns"] - on[0]) / 1e3
+    m["loud_lag_us"] = (off[-1] - m["loud_last_ns"]) / 1e3
+    # Worst RF while the enable is off (between the scenario edges only)
+    outside = [p for t, p in blocks
+               if t - 2500 < on[0] or t > off[-1]]
+    m["outside_peak_db"] = (20 * np.log10(max(outside) / peak)
+                            if outside and max(outside) > 0 else None)
+    m["exttr_pulses"] = len(on)
+    return m
+
+
+@cocotb.test(skip=os.environ.get("TXSEQ") != "1")
+async def test_tx_sequencing(dut):
+    """External amplifier enable (pa_exttr) against the RF at the DAC.
+
+    Drives the external key and PTT inputs (after the 2-flop syncs of
+    hermeslite_core.v) and host PTT with audio, through the production radio.v
+    TX state machine, and models pa_exttr as control.v does: tx_on synced into
+    the 2.5 MHz control clock, ORed with ext_ptt. For every scenario: how long
+    the enable leads the first non-zero DAC word and trails the last one, and
+    the RF level while the enable is off. Writes txseq_<build>.json.
+    Run alone: TXSEQ=1 COCOTB_TEST_FILTER=test_tx_sequencing (see the Makefile)."""
+    import json
+    from cocotb.utils import get_sim_time
+    write_stim([])
+    write_tx_stim()
+    for sig in ("rst", "capture", "tx_run", "tx_capture", "cmd_rqst", "load_stim",
+                "ext_keydown_in", "ext_ptt_in", "qmsec_en", "seq_log"):
+        getattr(dut, sig).value = 0
+    dut.rst.value = 1
+    await Timer(1, unit="ns")
+    dut.load_stim.value = 1
+    await ClockCycles(dut.clk, 20)
+    await command(dut, CMDA_GENERAL, (RX_RATE_192K << 24) | ((NR - 1) << 3))
+    await command(dut, CMDA_TXFREQ, TX_FREQ)
+    dut.rst.value = 0
+    dut.qmsec_en.value = 1
+    await ClockCycles(dut.clk, 2000)
+    dut.seq_log.value = 1
+    windows = {}
+    for name, (lat, ptt_hang, cw_hang, events, tail) in SEQ_SCENARIOS.items():
+        await command(dut, CMDA_LATENCY, lat | (ptt_hang << 8))
+        await command(dut, CMDA_CWHANG, ((cw_hang >> 2) << 24) | ((cw_hang & 3) << 16))
+        t0 = get_sim_time("ns")
+        now = 0.0
+        for at, sig, v in sorted(events, key=lambda e: e[0]):
+            if at > now:
+                await Timer(at - now, unit="ms")
+                now = at
+            getattr(dut, SEQ_SIGNALS[sig]).value = v
+        await Timer(tail, unit="ms")
+        assert int(dut.tx_on.value) == 0, f"{name}: still transmitting after {tail} ms"
+        windows[name] = (t0, get_sim_time("ns"))
+        dut._log.info("%s done", name)
+    dut.seq_log.value = 0
+    await ClockCycles(dut.clk, 4)
+
+    build = os.environ.get("TX") or "none"
+    results = {}
+    for name, (t0, t1) in windows.items():
+        m = seq_measure(*parse_seq_log("tx_seq.log", t0, t1))
+        m["window_ns"] = [t0, t1]
+        results[name] = m
+        if "lead_us" in m:
+            dut._log.info(
+                "%-16s enable leads RF by %9.2f us (to -60 dBc: %9.2f us), trails it by "
+                "%9.2f us (from -60 dBc: %9.2f us); RF outside enable %s; %d enable pulse(s)",
+                name, m["lead_us"], m["loud_lead_us"], m["lag_us"], m["loud_lag_us"],
+                "none" if m["outside_peak_db"] is None else f"{m['outside_peak_db']:.1f} dB",
+                m["exttr_pulses"])
+        else:
+            dut._log.info("%s: incomplete %s", name, m)
+    with open(f"txseq_{build}.json", "w") as fd:
+        json.dump(results, fd, indent=1)
+    # Gate: every keyed scenario produced RF and an enable pulse.
+    for name, m in results.items():
+        assert "lead_us" in m, f"{name}: no RF or no enable"

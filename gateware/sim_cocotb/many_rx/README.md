@@ -143,6 +143,49 @@ A tone with I = cos and Q = sin comes out 1.5 kHz *below* the carrier with
 both upconverters. That is the stock HL2 convention, which client software
 already follows, so the test expects it.
 
+## External amplifier sequencing (`make txseq`)
+
+`test_tx_sequencing` checks that `pa_exttr`, the external amplifier's T/R
+line, is on before RF reaches the AD9866 and off only after it stops. The
+bench drives the key and PTT inputs through 2-flop syncs, as
+`hermeslite_core.v` does, and runs radio.v's quarter-ms pulse. It models
+`pa_exttr` as `control.v` does: `tx_on` synced into the 2.5 MHz control clock,
+ORed with `ext_ptt`. RF is the DAC word gated the way `ad9866.v` gates it,
+driven only while the registered `tx_on` is high. `make txseq` runs the
+scenarios for this build's TX chain (`TX=1`) and the stock one (`TX=stock`:
+`cpl_cordic` and the register-comb `CicInterpM5`), and writes
+`txseq_<build>.json`.
+
+| Scenario | Enable leads RF | Enable trails RF |
+| --- | --- | --- |
+| key, latency 20 ms | 19.94 ms | 0.80 µs |
+| key, latency 10 ms, CW hang 10 ms | 9.87 ms | 9.85 ms |
+| key, latency 0 | −0.03 µs (first word at −66 dB; −60 dBc after 3.6 µs) | 0.61 µs |
+| PTT 5 ms before key, released 5 ms after | 5.00 ms | 0.87 ms |
+| PTT and key together | 0.78 µs | 0.66 µs |
+| host PTT with audio, PTT hang 12 ms | 10.16 ms | 0.53 µs |
+| host PTT with audio, immediate exit | 10.15 ms | 0.51 µs |
+
+"Latency" is `tx_buffer_latency`. Leads and trails are measured from the
+enable edge to the first and last non-zero word reaching the AD9866. Both
+builds give identical numbers: radio.v's TX state machine is unchanged from
+stock, CW bypasses the FIR and CIC, and `tx_nco_upconv` keeps the CORDIC's
+20-clock delay.
+
+- With the key alone, the enable leads by `tx_buffer_latency`. CW ramps down
+  over 4.1 ms, so the trail is only the sync delay, but the RF is already at
+  the bottom of the ramp. A CW hang time adds to the trail.
+- With PTT asserted at the same moment as the key, radio.v skips the buffer
+  wait (`ext_keydown & ext_ptt`) and the CW ramp starts within a microsecond
+  of the enable. An amplifier relay that takes milliseconds to close sees the
+  start of the 4.1 ms ramp. A keyer must give PTT lead time; any debounce
+  delays the key and PTT lines alike, so it does not change this.
+- On host PTT, the last I/Q sample sent with PTT set is held through the PTT
+  hang, and RF is cut abruptly at that level when `tx_on` drops, about 0.5 µs
+  before the enable. The order is right, but a non-zero final sample gives a
+  steady carrier for the hang time, then a hard cut. This bench sends a full
+  tone up to release, the worst case.
+
 ## Files
 
 | File | Purpose |

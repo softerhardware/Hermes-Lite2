@@ -29,6 +29,11 @@ module tb_many_rx #(
   input  logic        capture,
   input  logic        tx_run,
   input  logic        tx_capture,
+  // TX sequencing (test_tx_sequencing); all 0 leaves the other tests as before.
+  input  logic        ext_keydown_in,   // debounced key, control-clock side
+  input  logic        ext_ptt_in,       // debounced PTT input, control-clock side
+  input  logic        qmsec_en,         // run radio.v's quarter-ms pulse
+  input  logic        seq_log,          // write tx_seq.log while high
   input  logic [ 5:0] cmd_addr,
   input  logic [31:0] cmd_data,
   input  logic        cmd_rqst,
@@ -92,6 +97,36 @@ module tb_many_rx #(
   logic        rx_tlast, rx_tvalid;
   logic [ 1:0] rx_tuser;
 
+  // ---- TX sequencing: as hermeslite_core.v and control.v wire it ----------
+  // Quarter-millisecond pulse in the radio clock (76.8 MHz / 19200).
+  logic [14:0] qms_count = 15'd0;
+  logic        qmsec_pulse = 1'b0;
+  always @(posedge clk) begin
+    qmsec_pulse <= 1'b0;
+    if (!qmsec_en) qms_count <= 15'd0;
+    else if (qms_count == 15'd19199) begin
+      qms_count   <= 15'd0;
+      qmsec_pulse <= 1'b1;
+    end else qms_count <= qms_count + 15'd1;
+  end
+
+  // cw_keydown and ext_ptt cross into the AD9866 clock through sync (2 flops).
+  logic [1:0] key_sync = 2'b00, ptt_sync = 2'b00;
+  always @(posedge clk) begin
+    key_sync <= {ext_keydown_in, key_sync[1]};
+    ptt_sync <= {ext_ptt_in, ptt_sync[1]};
+  end
+
+  // tx_on crosses back into the 2.5 MHz control clock through sync (2 flops);
+  // control.v: pa_exttr = int_tx_on = (tx_on_iosync | ext_ptt) & ... (the
+  // other terms are 1 while transmitting normally).
+  logic       clk_ctrl = 1'b0;
+  always #200000 clk_ctrl = ~clk_ctrl;
+  logic       tx_on, cw_on;
+  logic [1:0] txon_sync = 2'b00;
+  always @(posedge clk_ctrl) txon_sync <= {tx_on, txon_sync[1]};
+  wire        pa_exttr = txon_sync[0] | ext_ptt_in;
+
   radio #(
     .NR      (NR),
     .NT      (NT),
@@ -112,11 +147,11 @@ module tb_many_rx #(
     .ls_done                (1'b0),
     .ds_cmd_ptt             (tx_run),
     .run                    (1'b1),
-    .qmsec_pulse            (1'b0),
-    .ext_keydown            (1'b0),
-    .ext_ptt                (1'b0),
-    .tx_on                  (),
-    .cw_on                  (),
+    .qmsec_pulse            (qmsec_pulse),
+    .ext_keydown            (key_sync[0]),
+    .ext_ptt                (ptt_sync[0]),
+    .tx_on                  (tx_on),
+    .cw_on                  (cw_on),
     .cw_profile             (),
     .tx_tdata               (tx_stim[tx_index]),
     .tx_tlast               (1'b1),
@@ -181,6 +216,62 @@ module tb_many_rx #(
     if (tx_capture && tfd != 0) begin
       $fwrite(tfd, "%u", {20'h0, tx_data_dac});
       dac_words <= dac_words + 32'd1;
+    end
+  end
+
+  // ---- TX sequencing log (tx_seq.log), times in ns ------------------------
+  //   E <ns> <name> <value>   an edge of KEY, PTT, TXON, CWON or EXTTR
+  //   R <ns> START|STOP       first / last non-zero word reaching the AD9866 (a
+  //                           burst ends after 768 clocks, 10 us, of zeros)
+  //   B <ns> <peak>           peak |DAC word| over each 192-clock block
+  integer sfd = 0;
+  always @(posedge seq_log) sfd = $fopen("tx_seq.log", "w");
+  always @(negedge seq_log) begin
+    if (sfd != 0) $fclose(sfd);
+    sfd = 0;
+  end
+  task automatic seq_edge(input string name, input logic v);
+    if (sfd != 0) $fwrite(sfd, "E %0.1f %s %0d\n", $realtime / 1000.0, name, v);
+  endtask
+  always @(ext_keydown_in) seq_edge("KEY", ext_keydown_in);
+  always @(ext_ptt_in)     seq_edge("PTT", ext_ptt_in);
+  always @(tx_on)          seq_edge("TXON", tx_on);
+  always @(cw_on)          seq_edge("CWON", cw_on);
+  always @(pa_exttr)       seq_edge("EXTTR", pa_exttr);
+
+  // What reaches the AD9866: ad9866.v registers tx_en (tx_on here) and
+  // tx_data once and drives the TX bus only while tx_en_d1 is high.
+  logic        tx_en_d1 = 1'b0;
+  logic [11:0] dac_d1 = 12'd0;
+  always @(posedge clk) begin
+    tx_en_d1 <= tx_on;
+    dac_d1   <= tx_data_dac;
+  end
+  wire signed [11:0] dac_s = tx_en_d1 ? dac_d1 : 12'sd0;
+  wire        [11:0] dac_mag = dac_s[11] ? -dac_s : dac_s;
+  logic [11:0] blk_peak = 12'd0;
+  logic [ 7:0] blk_n = 8'd0;
+  logic [ 9:0] quiet = 10'd768;
+  realtime     last_nz = 0;
+  always @(posedge clk) begin
+    if (sfd != 0) begin
+      if (dac_mag != 0) begin
+        if (quiet >= 10'd768) $fwrite(sfd, "R %0.1f START\n", $realtime / 1000.0);
+        quiet   <= 10'd0;
+        last_nz <= $realtime;
+      end else if (quiet < 10'd768) begin
+        quiet <= quiet + 10'd1;
+        if (quiet == 10'd767) $fwrite(sfd, "R %0.1f STOP\n", last_nz / 1000.0);
+      end
+      if (blk_n == 8'd191) begin
+        $fwrite(sfd, "B %0.1f %0d\n", $realtime / 1000.0,
+                (dac_mag > blk_peak) ? dac_mag : blk_peak);
+        blk_n    <= 8'd0;
+        blk_peak <= 12'd0;
+      end else begin
+        blk_n    <= blk_n + 8'd1;
+        blk_peak <= (dac_mag > blk_peak) ? dac_mag : blk_peak;
+      end
     end
   end
 

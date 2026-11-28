@@ -10,3 +10,5 @@ frames_*.npy
 xbuild_*.npy
 tx_dac.bin
 tx_stim.mem
+txseq_*.json
+tx_seq.log

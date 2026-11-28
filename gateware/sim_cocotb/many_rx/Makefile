@@ -20,10 +20,10 @@ CHAIN ?= full
 # upconverter, block-RAM TX CIC combs) and no FPGA VNA scanner. The
 # transmitter stays idle; the receivers must not change.
 TX ?=
-export NR CHAIN XBUILD COCOTB_TEST_FILTER TX
+export NR CHAIN XBUILD COCOTB_TEST_FILTER TX TXSEQ
 
 ifneq ($(TX),)
-TXTAG = _tx$(filter cordic,$(TX))
+TXTAG = _tx$(filter cordic stock,$(TX))
 endif
 SIM_BUILD ?= sim_build_$(CHAIN)_nr$(NR)$(TXTAG)
 
@@ -70,17 +70,25 @@ $(error CHAIN must be full, cic, cicshared or cicfir)
 endif
 
 ifneq ($(TX),)
-COMPILE_ARGS += -GNT=1 -GVNA=0 +define+TX_CIC_MEM=1
-# TX=cordic builds the stock cpl_cordic upconverter instead, for comparison.
+COMPILE_ARGS += -GNT=1 -GVNA=0
+# TX=cordic builds the stock cpl_cordic upconverter instead, for comparison;
+# TX=stock builds the whole stock TX chain (cpl_cordic and the register-comb
+# CicInterpM5), as hl2b5up_main without TX_NCO.
+ifeq ($(TX),stock)
+VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/cpl_cordic.v
+VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/CicInterpM5.v
+else
+COMPILE_ARGS += +define+TX_CIC_MEM=1
+VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/CicInterpM5Mem.v
 ifeq ($(TX),cordic)
 VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/cpl_cordic.v
 else
 COMPILE_ARGS += +define+TX_NCO=1
 endif
+endif
 VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/FirInterp8_1024.v
 VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/firram36I_1024.v
 VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/firrom/firromI_1024.v
-VERILOG_SOURCES += $(TOPDIR)/radio_openhpsdr1/CicInterpM5Mem.v
 VERILOG_SOURCES += $(TOPDIR)/nco/tx_nco_upconv.v
 MIF_FILES_TX = $(TOPDIR)/radio_openhpsdr1/firrom/coefI8_1024.mif
 endif
@@ -111,6 +119,15 @@ rom_images.stamp: $(RXCHAIN_DIR)/mif2mem.py $(MIF_FILES) $(TOPDIR)/nco/sin_fine.
 	$(PYTHON) $(RXCHAIN_DIR)/mif2mem.py . $(MIF_FILES)
 	cp $(TOPDIR)/nco/sin_fine.txt .
 	touch $@
+
+# External amplifier enable against the RF, for this build's TX chain (TX=1)
+# and the stock one (TX=stock). Writes txseq_1.json and txseq_stock.json.
+.PHONY: txseq
+txseq:
+	$(MAKE) CHAIN=cicfir NR=$(NR) TX=1 TXSEQ=1 COCOTB_TEST_FILTER=test_tx_sequencing \
+	  SIM_BUILD=sim_build_cicfir_nr$(NR)_tx
+	$(MAKE) CHAIN=cicfir NR=$(NR) TX=stock TXSEQ=1 COCOTB_TEST_FILTER=test_tx_sequencing \
+	  SIM_BUILD=sim_build_cicfir_nr$(NR)_txstock
 
 .PHONY: compare-shared
 compare-shared:
