@@ -67,12 +67,7 @@ traces:
 	  COCOTB_TEST_FILTER=test_dump_scenarios $(MAKE) --no-print-directory DUT=$$d \
 	    SIM_BUILD=sim_build_$$d > traces_$$d.log 2>&1 || { echo "FAIL $$d"; exit 1; }; \
 	done
-	@for d in 2 4; do \
-	  COCOTB_TEST_FILTER=test_dump_scenarios $(MAKE) --no-print-directory DUT=hold HOLD_D=$$d \
-	    HOLD_CONFIRM=1 SIM_BUILD=sim_build_hold_d$${d}_c1 > traces_hold_d$$d.log 2>&1 \
-	    || { echo "FAIL hold D=$$d"; exit 1; }; \
-	done
-	@grep -h "FAIL=" traces_*.log
+	@grep -h "FAIL=" traces_committed.log traces_fixed.log traces_cl.log traces_integ.log
 all-duts:
 	@status=0; for d in committed fixed cl run integ hold; do \
 	  $(MAKE) --no-print-directory DUT=$$d SIM_BUILD=sim_build_$$d > results_$$d.log 2>&1; rc=$$?; \

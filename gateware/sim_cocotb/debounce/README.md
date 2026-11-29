@@ -42,7 +42,7 @@ make all-duts      # all six designs, results_<dut>.log each, PASS/FAIL per line
 make DUT=cl        # one design
 make DUT=hold HOLD_D=2 HOLD_CONFIRM=0   # hold with other parameters
 make hold-sweep    # hold for D = 2..6, with and without CONFIRM
-make traces        # scenario traces for six designs, traces_<dut>.json
+make traces        # scenario traces for four designs, traces_<dut>.json
 python plot_traces.py   # timing diagrams from them: debounce_traces.png
 ```
 
@@ -65,7 +65,7 @@ Each design has a pulse-level Python model.
 | `test_spikes_rejected` | the same keying plus isolated 1 ms spikes, two edges each |
 | `test_width_not_shortened` | the 150 elements without spikes: every press has the same delay, and no element comes out shorter than keyed |
 | `test_keying_metrics`, `test_single_sample_glitch` | log the numbers below |
-| `test_dump_scenarios` | six hand-made key sequences through the RTL, checked against the model, written to `traces_<dut>.json` |
+| `test_dump_scenarios` | six hand-made 1 ms sample sequences, plus hand-made key contacts through the RC model (`rc_demo`), through the RTL, checked against the model, written to `traces_<dut>.json` |
 | `test_rc_keying_metrics` | 150 elements through the key jack's RC filter (see below), RTL against model, numbers logged |
 
 The property tests are marked `expect_fail` for a design that lacks the
@@ -214,7 +214,7 @@ These are simulation results. Nothing here has been measured on a radio.
 | --- | --- |
 | `Makefile` | Verilator build; `DUT=` selects the design, `all-duts` runs all six, `hold-sweep` runs `hold` over D |
 | `test_debounce.py` | Models, stimulus and the cocotb tests |
-| `plot_traces.py`, `debounce_traces.png` | Timing diagrams of six designs on the scenario traces |
+| `plot_traces.py`, `debounce_traces.png` | Timing diagrams of four designs: the 1 ms scenarios (the pin as sampled after the RC), and contacts through the RC with the pin voltage |
 | `candidates/debounce_cl.v` | Confirm-then-lockout candidate, `CONFIRM` and `LOCKOUT` parameters |
 | `candidates/debounce_run.v` | Run-length comparison design |
 | `candidates/debounce_integ.v` | Integrator comparison design |

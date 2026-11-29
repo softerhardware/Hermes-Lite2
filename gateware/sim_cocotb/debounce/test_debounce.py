@@ -300,16 +300,21 @@ def contact_keying(seed, profile, elements=150, spikes=False):
     return out, marks
 
 
+def rc_volts(contact):
+    """Pin voltage every RC_DT ms for a contact sequence (1 = closed)."""
+    ac = math.exp(-RC_DT / RC_TAU_CLOSED)
+    ao = math.exp(-RC_DT / RC_TAU_OPEN)
+    v, out = RC_VDD, []
+    for c in contact:
+        v = RC_VLO + (v - RC_VLO) * ac if c else RC_VDD + (v - RC_VDD) * ao
+        out.append(v)
+    return out
+
+
 def rc_pin(contact, vth=None):
     """pb as the FPGA sees it (1 = pin below threshold) every RC_DT ms."""
     vth = RC_VTH if vth is None else vth
-    ac = math.exp(-RC_DT / RC_TAU_CLOSED)
-    ao = math.exp(-RC_DT / RC_TAU_OPEN)
-    v, pb = RC_VDD, []
-    for c in contact:
-        v = RC_VLO + (v - RC_VLO) * ac if c else RC_VDD + (v - RC_VDD) * ao
-        pb.append(1 if v < vth else 0)
-    return pb
+    return [1 if v < vth else 0 for v in rc_volts(contact)]
 
 
 def rc_keying(seed, profile, spikes=False, vth=None):
@@ -545,6 +550,40 @@ SCENARIOS = {
 }
 TRACE_LABEL = (f"hold_d{HOLD_D}_c{HOLD_CONFIRM}" if DUT == "hold" else DUT)
 
+# Hand-made key contacts through the RC, for the chart's bottom panel:
+# (contact level, ms) segments. Element A has sub-millisecond chatter on both
+# edges; element B has press and release gaps longer than the RC holds.
+RC_DEMO_PHASE = 0.5            # ms from the start to the first msec_pulse sample
+RC_DEMO = [
+    (0, 5),
+    (1, 0.1), (0, 0.15), (1, 0.08), (0, 0.2), (1, 29.47),          # A down 30 ms
+    (0, 0.3), (1, 0.1), (0, 0.4), (1, 0.15), (0, 24.05),           # A up
+    (1, 0.3), (0, 1.6), (1, 0.2), (0, 0.4), (1, 27.5),             # B down 30 ms
+    (0, 1.8), (1, 0.5), (0, 2.5), (1, 0.4), (0, 24.8),             # B up
+]
+
+
+def rc_demo():
+    """Contacts, pin voltage, 1 ms samples and keyed marks (ms, first contact
+    to first opening) for RC_DEMO."""
+    contact, marks, t, down = [], [], 0.0, None
+    for i, (level, ms) in enumerate(RC_DEMO):
+        prev = RC_DEMO[i - 1][0] if i else 0
+        # an element starts at the first contact after a long open spell and
+        # ends at the first opening after its long hold
+        if level and not prev and (i == 0 or RC_DEMO[i - 1][1] > 4):
+            down = t
+        if not level and prev and down is not None and RC_DEMO[i - 1][1] > 10:
+            marks.append((round(down, 2), round(t, 2)))
+            down = None
+        contact += [level] * int(round(ms / RC_DT))
+        t += ms
+    volts = rc_volts(contact)
+    pin = [1 if v < RC_VTH else 0 for v in volts]
+    per = int(round(1 / RC_DT))
+    samples = pin[int(round(RC_DEMO_PHASE / RC_DT))::per]
+    return contact, volts, samples, marks
+
 
 @cocotb.test()
 async def test_dump_scenarios(dut):
@@ -559,6 +598,13 @@ async def test_dump_scenarios(dut):
         got = await drive(dut, samples)
         assert got == run_model(samples), name
         out["scenarios"][name] = {"pb": samples, "clean": got, "keyed": keyed}
+    contact, volts, samples, marks = rc_demo()
+    await drive(dut, [0] * 14)
+    got = await drive(dut, samples)
+    assert got == run_model(samples), "rc_demo"
+    out["rc_demo"] = {"dt": RC_DT, "phase": RC_DEMO_PHASE, "vth": RC_VTH,
+                      "contact": contact, "volts": [round(v, 3) for v in volts],
+                      "pb": samples, "clean": got, "marks": marks}
     with open(f"traces_{TRACE_LABEL}.json", "w") as f:
         json.dump(out, f)
     dut._log.info("wrote traces_%s.json", TRACE_LABEL)
