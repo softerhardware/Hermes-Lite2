@@ -20,7 +20,6 @@ set_global_assignment -name VERILOG_FILE ../../rtl/extamp.v
 set_global_assignment -name VERILOG_FILE ../../rtl/exttuner.v
 
 # CW keying
-set_global_assignment -name VERILOG_FILE ../../rtl/cw_basic.v
 set_global_assignment -name VERILOG_FILE ../../rtl/cw_openhpsdr.v
 set_global_assignment -name VERILOG_FILE ../../rtl/iambic.v
 
