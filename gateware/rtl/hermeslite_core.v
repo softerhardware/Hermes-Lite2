@@ -139,18 +139,13 @@ parameter       DSIQ_FIFO_DEPTH = 16384;
 
 parameter       BYPASS_VERSA = 0;
 
-// Optional per-variant gateware version stamp. Defaults to 0 meaning "use
-// the standard version". Bench builds that live in several flash slots set
-// this so the host can tell at a glance which slot actually booted.
-parameter       VERSION_MAJOR_OVR = 0;
-parameter       VERSION_MINOR_OVR = 0;
+// Per-variant gateware version stamp. Bench builds that live in several
+// flash slots set this so the host can tell at a glance which slot actually
+// booted.
+parameter       VERSION_MAJOR = (BOARD==2) ? 8'd54 : 8'd74;
+parameter       VERSION_MINOR = 8'd4;
 
 localparam      TUSERWIDTH = (AK4951 == 1) ? 16 : 2;
-
-localparam      VERSION_MAJOR = VERSION_MAJOR_OVR != 0 ? VERSION_MAJOR_OVR
-                              : (BOARD==2) ? 8'd54 : 8'd74;
-localparam      VERSION_MINOR = VERSION_MINOR_OVR != 0 ? VERSION_MINOR_OVR
-                              : 8'd4;
 
 logic   [5:0]   cmd_addr;
 logic   [31:0]  cmd_data;

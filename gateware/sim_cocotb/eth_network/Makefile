@@ -6,7 +6,6 @@ TOPDIR=$(PWD)/../../rtl
 
 #DUT: the complete network module, exercised through its PHY pins
 VERILOG_SOURCES += $(TOPDIR)/sync.v
-VERILOG_SOURCES += $(TOPDIR)/cdc_sync.v
 VERILOG_SOURCES += $(TOPDIR)/ethernet/crc32.v
 VERILOG_SOURCES += $(TOPDIR)/ethernet/mdio.v
 VERILOG_SOURCES += $(TOPDIR)/ethernet/phy_cfg.v
