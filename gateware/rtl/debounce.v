@@ -32,7 +32,7 @@ always @ (posedge clk) begin
   end
 end
 
-assign stable = (&pb_history) | (|pb_history);
+assign stable = (&pb_history) | ~(|pb_history);
 
 
 endmodule
