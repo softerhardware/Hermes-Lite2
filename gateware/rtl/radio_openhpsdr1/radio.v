@@ -86,6 +86,10 @@ localparam M3 = 32'd16777216;
 
 localparam CALCTYPE = (NR > 5) ? 0 : 3;
 
+// Receiver arrays hold 12 channels: the 12 RX frequency registers
+// (CMDA_RXFREQ0..11) and nco_index decode reach channel 11 at most.
+localparam MAXRX = 12;
+
 input         clk                    ;
 input         clk_2x                 ;
 input         rst_all                ;
@@ -165,35 +169,48 @@ logic  [ 9:0]       PWM_max = 10'd1023; // maximum width of TX envelope PWM puls
 logic  [ 9:0]       PWM_max_next;
 
 logic   [5:0]       rate;
-logic   [11:0]      adcpipe [0:4];
+logic   [11:0]      adcpipe [0:MAXRX/2-1];   // one per mixer pair
 
 
-logic [23:0]  rx_data_i [0:9];
-logic [23:0]  rx_data_q [0:9];
-logic         rx_data_rdy [0:9];
+logic [23:0]  rx_data_i [0:MAXRX-1];
+logic [23:0]  rx_data_q [0:MAXRX-1];
+logic         rx_data_rdy [0:MAXRX-1];
 
 logic [63:0]  freqcomp;
 logic [31:0]  freqcompp [0:2];
 logic [3:0]   chanp [0:2];
 
 
-logic [31:0]  rx_phase [0:9];    // The Rx phase calculated from the frequency sent by the PC.
+logic [31:0]  rx_phase [0:MAXRX-1];    // The Rx phase calculated from the frequency sent by the PC.
 logic [31:0]  tx_phase0;
 
-logic signed [17:0]   mixdata_i [0:9];
-logic signed [17:0]   mixdata_q [0:9];
+logic signed [17:0]   mixdata_i [0:MAXRX-1];
+logic signed [17:0]   mixdata_q [0:MAXRX-1];
 
 logic [3:0] nco_index;
 
 logic [33:0] debug;
 `ifdef VARCIC_QUAD
 // VARCIC_QUAD supports NR <= 4; channels above NR read as zero.
-wire               quad_cic_strobe [0:9];
-wire signed [15:0] quad_cic_i      [0:9];
-wire signed [15:0] quad_cic_q      [0:9];
+wire               quad_cic_strobe [0:MAXRX-1];
+wire signed [15:0] quad_cic_i      [0:MAXRX-1];
+wire signed [15:0] quad_cic_q      [0:MAXRX-1];
 wire               quad_var_strobe;
-wire signed [15:0] quad_var_i      [0:9];
-wire signed [15:0] quad_var_q      [0:9];
+wire signed [15:0] quad_var_i      [0:MAXRX-1];
+wire signed [15:0] quad_var_q      [0:MAXRX-1];
+`endif
+
+`ifdef CIC_SHARED
+// CIC_SHARED (receiver_ciconly.v only): one cic_s2_shared does the second CIC
+// stage of every receiver; see the instance after the receiver loop. With
+// CIC_FIR as well, cic_fir_shared takes its place: a second CIC to 960 kHz
+// and a decimate-by-5 FIR, for +-75 kHz free of aliases instead of +-35 kHz.
+wire               shr_cic_strobe [0:MAXRX-1];
+wire signed [17:0] shr_cic_i      [0:MAXRX-1];
+wire signed [17:0] shr_cic_q      [0:MAXRX-1];
+wire               shr_strobe;
+wire signed [23:0] shr_i          [0:MAXRX-1];
+wire signed [23:0] shr_q          [0:MAXRX-1];
 `endif
 
 logic [5:0]  synced_receivers   = 6'h00;
@@ -435,7 +452,8 @@ logic [31:0]  rx0_phase;    // For VNAscan, equals tx0_phase; else rx_phase[0].
 // The VNA bit must be turned on for either.  So VNA is one for either method, and zero otherwise.
 // The scan method depends on the number of VNA scan points, vna_count.  This is zero for the original method.
 // wire VNA_SCAN_PC   = vna & (vna_count == 0);    // The PC changes the frequency for VNA.
-wire VNA_SCAN_FPGA = vna & (vna_count != 0);    // The firmware changes the frequency.
+// VNA = 0 builds without the FPGA scanner; PC-driven VNA mode still works.
+wire VNA_SCAN_FPGA = (VNA != 0) & vna & (vna_count != 0);    // The firmware changes the frequency.
 
 wire signed [17:0] cordic_data_I, cordic_data_Q;
 wire vna_strobe, rx0_strobe;
@@ -445,6 +463,17 @@ assign rx_data_rdy[0] = VNA_SCAN_FPGA ? vna_strobe : rx0_strobe;
 assign rx_data_i[0] = VNA_SCAN_FPGA ? vna_out_I : rx0_out_I;
 assign rx_data_q[0] = VNA_SCAN_FPGA ? vna_out_Q : rx0_out_Q;
 
+generate if (VNA == 0) begin: NOVNA
+  // What vna_scanner does outside an FPGA scan, with the same one-clock delay.
+  assign vna_strobe = 1'b0;
+  assign vna_out_I  = 24'sd0;
+  assign vna_out_Q  = 24'sd0;
+  always @(posedge clk) begin
+    tx0_phase      <= tx_phase0;
+    rx0_phase      <= rx_phase[0];
+    tx0_phase_zero <= 2'b00;
+  end
+end else begin: WITHVNA
 // This module is a replacement for receiver zero when the FPGA scans in VNA mode.
 vna_scanner #(.CICRATE(CICRATE), .RATE48(RATE48)) rx_vna (  // use this output for VNA_SCAN_FPGA
     //control
@@ -465,6 +494,7 @@ vna_scanner #(.CICRATE(CICRATE), .RATE48(RATE48)) rx_vna (  // use this output f
     .rx0_phase(rx0_phase),
     .vna_count(vna_count)
     );
+end endgenerate
 
 
   // One receiver minimum
@@ -536,6 +566,15 @@ vna_scanner #(.CICRATE(CICRATE), .RATE48(RATE48)) rx_vna (  // use this output f
           .var_i(quad_var_i[0]),
           .var_q(quad_var_q[0])
 `endif
+`ifdef CIC_SHARED
+          ,
+          .cic_strobe(shr_cic_strobe[0]),
+          .cic_i(shr_cic_i[0]),
+          .cic_q(shr_cic_q[0]),
+          .shr_strobe(shr_strobe),
+          .shr_i(shr_i[0]),
+          .shr_q(shr_q[0])
+`endif
         );
       end else begin : CHN
         receiver_nco #(
@@ -560,11 +599,46 @@ vna_scanner #(.CICRATE(CICRATE), .RATE48(RATE48)) rx_vna (  // use this output f
           .var_i(quad_var_i[c]),
           .var_q(quad_var_q[c])
 `endif
+`ifdef CIC_SHARED
+          ,
+          .cic_strobe(shr_cic_strobe[c]),
+          .cic_i(shr_cic_i[c]),
+          .cic_q(shr_cic_q[c]),
+          .shr_strobe(shr_strobe),
+          .shr_i(shr_i[c]),
+          .shr_q(shr_q[c])
+`endif
         );
       end
     end
 
   endgenerate
+
+`ifdef CIC_SHARED
+  // Stream 2c is channel c's I, 2c+1 its Q. All receivers run from the same
+  // power-up counters, so channel 0's strobe1 times them all.
+  wire [2*NR*18-1:0] shr_in;
+  wire [2*NR*24-1:0] shr_out;
+  generate
+    for (c = 0; c < NR; c = c + 1) begin : SHRPACK
+      assign shr_in[(2*c)*18 +: 18]   = shr_cic_i[c];
+      assign shr_in[(2*c+1)*18 +: 18] = shr_cic_q[c];
+      assign shr_i[c] = shr_out[(2*c)*24 +: 24];
+      assign shr_q[c] = shr_out[(2*c+1)*24 +: 24];
+    end
+  endgenerate
+`ifdef CIC_FIR
+  cic_fir_shared #(.NS(2*NR)) shared_cic_fir (
+`else
+  cic_s2_shared #(.NS(2*NR)) shared_cic_s2 (
+`endif
+    .clock     (clk),
+    .in_strobe (shr_cic_strobe[0]),
+    .in_data   (shr_in),
+    .out_strobe(shr_strobe),
+    .out_data  (shr_out)
+  );
+`endif
 
 `ifdef VARCIC_QUAD
   // One variable CIC serves up to four receivers from a shared block RAM.
@@ -585,11 +659,11 @@ vna_scanner #(.CICRATE(CICRATE), .RATE48(RATE48)) rx_vna (  // use this output f
   );
 `endif
 
-  // Tie off the unused RX channel array entries (NR..9) so that every entry
+  // Tie off the unused RX channel array entries (NR..MAXRX-1) so that every entry
   // has a driver. The output mux only selects channels 0..last_chan, so these
   // values are don't-care and are pruned by synthesis.
   generate
-    for (c = NR; c < 10; c = c + 1) begin : RXUNUSED
+    for (c = NR; c < MAXRX; c = c + 1) begin : RXUNUSED
       assign rx_data_rdy[c] = 1'b0;
       assign rx_data_i[c]   = 24'h000000;
       assign rx_data_q[c]   = 24'h000000;
@@ -1001,7 +1075,12 @@ end
 FirInterp8_1024 fi (clk, req2, fir_tready, tx_fir_i, tx_fir_q, y1_r, y1_i);  // req2 enables an output sample, tx_tready requests next input sample.
 
 // GBITS reduced to 30
+`ifdef TX_CIC_MEM
+// Same output bit for bit, with the comb state in one M9K.
+CicInterpM5Mem #(.RRRR(RRRR), .IBITS(20), .OBITS(16), .GBITS(GBITS)) in2 ( clk, 1'd1, req2, y1_r, y1_i, y2_r, y2_i);
+`else
 CicInterpM5 #(.RRRR(RRRR), .IBITS(20), .OBITS(16), .GBITS(GBITS)) in2 ( clk, 1'd1, req2, y1_r, y1_i, y2_r, y2_i);
+`endif
 
 //---------------------------------------------------------
 //    CORDIC NCO
@@ -1013,7 +1092,13 @@ assign tx_q = (vna | tx_cw_key) ? 16'h0 : y2_r;                   // taking into
 
 
 // NOTE:  I and Q inputs reversed to give correct sideband out
+`ifdef TX_NCO
+// sincos NCO and multipliers in place of the CORDIC: same gain, delay and phase,
+// not bit-exact (see sim_cocotb/tx_chain).
+tx_nco_upconv cordic_inst (
+`else
 cpl_cordic #(.OUT_WIDTH(16)) cordic_inst (
+`endif
   .clock(clk),
   .frequency(tx0_phase),
   .in_data_I(tx_i),
@@ -1223,7 +1308,7 @@ end
 endgenerate
 
 
-generate if (DEBUGRX == 1) begin: DEBUGRX
+generate if (DEBUGRX == 1) begin: DEBUGRX_BLK
 
 logic [3:0] synthetic_count;
 logic signed [11:0] synthetic_adc;
@@ -1289,10 +1374,7 @@ end
 // Pipeline for adc fanout
 always @ (posedge clk) begin
   adcpipe[0] <= synthetic_adc;
-  adcpipe[1] <= rx_data_adc;
-  adcpipe[2] <= rx_data_adc;
-  adcpipe[3] <= rx_data_adc;
-  adcpipe[4] <= rx_data_adc;
+  for (int k = 1; k < MAXRX/2; k = k + 1) adcpipe[k] <= rx_data_adc;
 end
 
 end else begin
@@ -1301,10 +1383,7 @@ end else begin
   // Pipeline for adc fanout
 always @ (posedge clk) begin
   adcpipe[0] <= rx_data_adc;
-  adcpipe[1] <= rx_data_adc;
-  adcpipe[2] <= rx_data_adc;
-  adcpipe[3] <= rx_data_adc;
-  adcpipe[4] <= rx_data_adc;
+  for (int k = 1; k < MAXRX/2; k = k + 1) adcpipe[k] <= rx_data_adc;
 end
 
 assign debug_out[15:4] = 12'd0;

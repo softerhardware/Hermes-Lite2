@@ -27,6 +27,7 @@ logic   [7:0]   coarse_addr;
 wire    [7:0]   coarse_addr_d = quadrant[0] ? ~coarse : coarse;
 logic           sin_sign, cos_sign;
 
+wire    [8:0]   fine_addr_d = fine[9] ? fine[8:0] : ~fine[8:0];
 logic   [8:0]   fine_addr;
 logic           fine_sign;
 
@@ -37,7 +38,7 @@ always @(posedge clk) begin
   sin_sign   <= quadrant[1] ? 1'b1 : 1'b0;
   cos_sign    <= (quadrant[1] ^ quadrant[0]) ? 1'b1 : 1'b0;
 
-  fine_addr   <= fine[9] ? fine[8:0] : ~fine[8:0];
+  fine_addr   <= fine_addr_d;
   fine_sign   <= fine[9] ? 1'b0 : 1'b1;
 end
 
@@ -90,8 +91,10 @@ generate
 
     logic   [8:0]   fine_sin;
 
+    // The ROM's address register takes the place of the fine_addr flop, and
+    // its output register keeps the M9K read out of the multiplier path.
     finerom #(.init_file("sin_fine.txt")) finerom_i (
-      .address(fine_addr),
+      .address(fine_addr_d),
       .clock(clk),
       .q(fine_sin)
     );

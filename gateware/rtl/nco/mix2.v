@@ -34,7 +34,10 @@ logic  signed [17:0]  ssin_q, scos_q;
 logic  signed [35:0]  i_data_d, q_data_d;
 logic  signed [18:0]  i_rounded, q_rounded;
 
-logic                 state = 1'b0;
+// One per mixer: Quartus otherwise merges every mixer's identical toggle
+// into one register, whose fanout to all pairs at 153.6 MHz then fails
+// timing in the 12-receiver build.
+(* preserve *) logic  state = 1'b0;
 
 nco2 #(.CALCTYPE(CALCTYPE)) nco2_i (
   .state(state),

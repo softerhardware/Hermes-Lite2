@@ -1,0 +1,6 @@
+sim_build*/
+*.log
+stim.mem
+out.txt
+results.xml
+__pycache__/

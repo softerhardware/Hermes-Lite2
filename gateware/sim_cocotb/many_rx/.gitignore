@@ -1,0 +1,14 @@
+sim_build_*/
+results_*.log
+rx_stream.bin
+stim.mem
+rom_images.stamp
+*.mif
+sin_fine.txt
+*.log
+frames_*.npy
+xbuild_*.npy
+tx_dac.bin
+tx_stim.mem
+txseq_*.json
+tx_seq.log

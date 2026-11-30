@@ -1,0 +1,94 @@
+# -------------------------------------------------------------------------- #
+#
+# Copyright (C) 2016  Intel Corporation. All rights reserved.
+# Your use of Intel Corporation's design tools, logic functions
+# and other software and tools, and its AMPP partner logic
+# functions, and any output files from any of the foregoing
+# (including device programming or simulation files), and any
+# associated documentation or information are expressly subject
+# to the terms and conditions of the Intel Program License
+# Subscription Agreement, the Intel Quartus Prime License Agreement,
+# the Intel MegaCore Function License Agreement, or other
+# applicable license agreement, including, without limitation,
+# that your use is for the sole purpose of programming logic
+# devices manufactured by Intel and sold by Intel or its
+# authorized distributors.  Please refer to the applicable
+# agreement for further details.
+#
+# -------------------------------------------------------------------------- #
+#
+# Quartus Prime
+# Version 16.1.0 Build 196 10/24/2016 SJ Lite Edition
+# Date created = 21:27:00  December 21, 2016
+#
+# -------------------------------------------------------------------------- #
+#
+# Notes:
+#
+# 1) The default values for assignments are stored in the file:
+#		top_assignment_defaults.qdf
+#    If this file doesn't exist, see file:
+#		assignment_defaults.qdf
+#
+# 2) Altera recommends that you do not modify this file. This
+#    file is updated automatically by the Quartus Prime software
+#    and any changes you make may be lost or overwritten.
+#
+# -------------------------------------------------------------------------- #
+
+set_global_assignment -name VERILOG_MACRO "BETA5=1"
+set_global_assignment -name VERILOG_MACRO "USE_ALTSYNCRAM=1"
+# One shared block does every receiver's second CIC stage, state in M9K.
+set_global_assignment -name VERILOG_MACRO "CIC_SHARED=1"
+# That block is cic_fir_shared: a second CIC to 960 kHz and a /5 FIR, for
+# +-75 kHz free of aliases (cic_s2_shared alone gives about +-35 kHz).
+set_global_assignment -name VERILOG_MACRO "CIC_FIR=1"
+# One transmitter, upconverted by the receive side's sincos NCO and four
+# multipliers instead of the CORDIC, with the TX CIC combs in one M9K. Both
+# save logic, the scarce resource in this build.
+set_global_assignment -name VERILOG_MACRO "TX_NCO=1"
+set_global_assignment -name VERILOG_MACRO "TX_CIC_MEM=1"
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY build
+source ../../boards/hl2b5up/general.tcl
+source ../../boards/hl2b5up/pins.tcl
+source ../../boards/hl2b5up/veth_2p5.tcl
+source ../../boards/hl2b5up/vlvds_2p5.tcl
+source ../../boards/hl2b5up/configurable_io.tcl
+source ../../boards/hl2b5up/location.tcl
+source ../../boards/hl2b3to4/location_10rx.tcl
+source ../../boards/hl2b5up/files.tcl
+set_global_assignment -name VERILOG_FILE ../../rtl/radio_openhpsdr1/receiver_ciconly.v
+set_global_assignment -name VERILOG_FILE ../../rtl/radio_openhpsdr1/cic_fir_shared.v
+
+set_global_assignment -name VERILOG_FILE ./hermeslite.v
+set_global_assignment -name TOP_LEVEL_ENTITY hermeslite
+set_global_assignment -name SDC_FILE ../../boards/hl2b5up/timing.sdc
+
+set_global_assignment -name LAST_QUARTUS_VERSION "25.1std.0 Lite Edition"
+set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
+# Resolve rtl includes (clk_config.vh, cic_fir_coefs.vh)
+set_global_assignment -name SEARCH_PATH ../../rtl
+set_global_assignment -name SEARCH_PATH ../../rtl/radio_openhpsdr1
+# At 0f65185 (nco2 increment registered, 123-tap FIR) seeds 1 and 2 both meet
+# timing: worst +0.047 / +0.043 ns (clock_txoutputfast, as in every build),
+# +0.284 / +0.281 ns on clock_153p6MHz, +1.08 / +1.22 ns on clock_76p8MHz.
+# 20,564 / 20,490 LEs (92%), 62/66 M9K, 86/132 multipliers. Before the nco2
+# change (232e16b) seed 2 failed clock_153p6MHz by -0.223 ns.
+# At f8e3683 (75.18, CW=1) seed 1 meets timing: worst +0.043 ns
+# (clock_txoutputfast), +0.301 ns on clock_153p6MHz, +0.688 ns on clock_76p8MHz,
+# 20,474 LEs (92%).
+# At 7db2254 (fine sine ROM output registered) seed 1: +0.586 ns on
+# clock_153p6MHz, +1.087 ns on clock_76p8MHz, worst still +0.043 ns
+# (clock_txoutputfast), 20,497 LEs, 62/66 M9K. With every clock 5% faster it
+# still meets timing on both AD9866 clocks: the worst 153.6 MHz paths are then
+# the AD9866 input pins (+0.276 ns), and no register-to-register path is
+# within 0.5 ns. Only the Ethernet pins fail (phy_rx_dv, phy_tx_en).
+# At 483c8fb (cic lane input select as a mux) seed 1: +2.438 ns on
+# clock_76p8MHz, +0.586 ns on clock_153p6MHz, worst +0.043 ns
+# (clock_txoutputfast), 20,260 LEs (91%), 62/66 M9K. With every clock 10%
+# faster, both AD9866 clocks meet timing apart from the AD9866 input pins
+# (-0.006 ns on 153.6 MHz); 76.8 MHz keeps +1.153 ns.
+# At f4db7a2 (75.19, the same RTL) seed 1: worst +0.047 ns (clock_txoutputfast),
+# +0.586 ns on clock_153p6MHz, +1.503 ns on clock_76p8MHz, hold +0.144 ns,
+# 20,238 LEs (91%), 62/66 M9K.
+set_global_assignment -name SEED 1
