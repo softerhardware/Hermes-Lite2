@@ -22,8 +22,8 @@ import matplotlib.pyplot as plt
 
 # Fixed order and colour per design (categorical slots 1..4, never cycled).
 DESIGNS = [
-    ("committed", "committed debounce.v", "#2a78d6"),
-    ("fixed", "comment's intent", "#eb6834"),
+    ("orig", "original debounce.v", "#2a78d6"),
+    ("fixed", "fixed debounce.v", "#eb6834"),
     ("cl", "confirm 2, lock out 6", "#1baf7a"),
     ("integ", "integrator 0..4", "#eda100"),
 ]

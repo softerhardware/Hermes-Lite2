@@ -4,8 +4,9 @@ PWD=$(shell pwd)
 TOPDIR=$(PWD)/../../rtl
 
 # DUT picks the design; test_debounce.py reads the same variable.
-#   committed  rtl/debounce.v as committed (default)
-#   fixed      a sed copy of it with stable = (&pb_history) | ~(|pb_history)
+#   fixed      rtl/debounce.v: stable = (&pb_history) | ~(|pb_history) (default)
+#   orig       candidates/debounce_orig.v: rtl/debounce.v before that fix,
+#              stable = (&pb_history) | (|pb_history)
 #   cl         candidates/debounce_cl.v     confirm 2, lock out 6
 #   run        candidates/debounce_run.v    4 agreeing samples in a row
 #   integ      candidates/debounce_integ.v  saturating counter 0..4
@@ -13,7 +14,7 @@ TOPDIR=$(PWD)/../../rtl
 #              HOLD_D (default 4) and HOLD_CONFIRM (default 1) set its parameters
 # `make all-duts` runs all six, each in its own sim_build_<dut>;
 # `make hold-sweep` runs hold for D = 2..6, with and without CONFIRM.
-DUT ?= committed
+DUT ?= fixed
 HOLD_D ?= 4
 HOLD_CONFIRM ?= 1
 export DUT HOLD_D HOLD_CONFIRM
@@ -24,18 +25,17 @@ else
 SIM_BUILD ?= sim_build_$(DUT)
 endif
 
-ifeq ($(DUT),committed)
+ifeq ($(DUT),fixed)
 VERILOG_SOURCES += $(TOPDIR)/debounce.v
 TOPLEVEL = debounce
-else ifeq ($(DUT),fixed)
-FIXED_SRC := $(PWD)/$(SIM_BUILD)/debounce_fixed.v
-VERILOG_SOURCES += $(FIXED_SRC)
+else ifeq ($(DUT),orig)
+VERILOG_SOURCES += $(PWD)/candidates/debounce_orig.v
 TOPLEVEL = debounce
 else ifneq ($(filter $(DUT),cl run integ hold),)
 VERILOG_SOURCES += $(PWD)/candidates/debounce_$(DUT).v
 TOPLEVEL = debounce_$(DUT)
 else
-$(error DUT must be committed, fixed, cl, run, integ or hold)
+$(error DUT must be fixed, orig, cl, run, integ or hold)
 endif
 
 GPI_IMPL := vpi
@@ -50,26 +50,18 @@ endif
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
 
-# After the include, so cocotb's target stays the default goal.
-ifeq ($(DUT),fixed)
-$(FIXED_SRC): $(TOPDIR)/debounce.v Makefile
-	mkdir -p $(dir $@)
-	sed 's/(&pb_history) | (|pb_history)/(\&pb_history) | ~(|pb_history)/' $< > $@
-	grep -q '~(|pb_history)' $@
-$(SIM_BUILD)/Vtop.mk: $(FIXED_SRC)
-endif
 
 .PHONY: all-duts hold-sweep traces
 
 # Scenario traces for plot_traces.py: one traces_<dut>.json per design.
 traces:
-	@for d in committed fixed cl integ; do \
+	@for d in orig fixed cl integ; do \
 	  COCOTB_TEST_FILTER=test_dump_scenarios $(MAKE) --no-print-directory DUT=$$d \
 	    SIM_BUILD=sim_build_$$d > traces_$$d.log 2>&1 || { echo "FAIL $$d"; exit 1; }; \
 	done
-	@grep -h "FAIL=" traces_committed.log traces_fixed.log traces_cl.log traces_integ.log
+	@grep -h "FAIL=" traces_orig.log traces_fixed.log traces_cl.log traces_integ.log
 all-duts:
-	@status=0; for d in committed fixed cl run integ hold; do \
+	@status=0; for d in orig fixed cl run integ hold; do \
 	  $(MAKE) --no-print-directory DUT=$$d SIM_BUILD=sim_build_$$d > results_$$d.log 2>&1; rc=$$?; \
 	  if [ $$rc -eq 0 ] && grep -q 'FAIL=0' results_$$d.log; then \
 	    echo "PASS $$d"; else echo "FAIL $$d (results_$$d.log)"; status=1; fi; \

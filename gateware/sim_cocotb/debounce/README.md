@@ -9,24 +9,29 @@ into a six-sample history. When the history before that shift is "stable",
 `clean_pb` takes the new sample; otherwise it holds.
 
 The header comment, "Debounce with immediate response if last signal
-stabilized", says "stable" should mean all six samples equal. The committed
-expression is
+stabilized", says "stable" should mean all six samples equal. The module
+originally had
 
 ```verilog
 assign stable = (&pb_history) | (|pb_history);
 ```
 
 which reduces to `|pb_history`. While any of the last six samples is 1,
-`clean_pb` copies `pb` on every pulse, so bounce passes through.
+`clean_pb` copied `pb` on every pulse, so bounce passed through. It now has
+`(&pb_history) | ~(|pb_history)`, what the comment describes. The original is
+kept as `candidates/debounce_orig.v` (`DUT=orig`) so the comparisons below
+still run; the results below call it `orig`.
 
-The bench simulates the committed module and five alternatives. All have the
+The bench simulates the module as it is now, the original, and four
+alternatives. All have the
 same ports and use the same 1 ms `msec_pulse` tick:
 
 | `DUT=` | Design | Source |
 | --- | --- | --- |
-| `committed` | as committed | `rtl/debounce.v` |
-| `fixed` | the comment's intent: `(&pb_history) \| ~(\|pb_history)`. Passes the first edge, then ignores 6 samples | `sed` copy in `sim_build_fixed/` |
-| `cl` | confirm then lock out: switch after 2 agreeing samples, then ignore 6 | `candidates/debounce_cl.v` |
+| `fixed` (default) | the comment's intent: `(&pb_history) \| ~(\|pb_history)`. Passes the first edge, then ignores 6 samples | `rtl/debounce.v` |
+| `orig` | the module before that fix: `(&pb_history) \| (\|pb_history)` | `candidates/debounce_orig.v` |
+| `cl` | confirm then lock out: switch after 2 agreeing samples, then ignore 6 | `candidates/debounce_orig.v` | `rtl/debounce.v` before the fix, for comparison |
+| `candidates/debounce_cl.v` |
 | `run` | switch after 4 agreeing samples in a row (sampled restart-on-change timer) | `candidates/debounce_run.v` |
 | `integ` | saturating up/down counter 0..4, switch at the ends | `candidates/debounce_integ.v` |
 | `hold` | equal delay on both edges: on when the oldest of D+1 samples is 1 (with `CONFIRM`, and a newer one is too), off when all are 0 | `candidates/debounce_hold.v` |
@@ -85,7 +90,7 @@ samples. Width error is output pulse width minus keyed width.
 
 | Design | Extra edges, bounce only | Extra edges, with 1 ms spikes | Press delay, mean (range) | Release delay, mean (range) | Width error | 1 ms spike from idle |
 | --- | --- | --- | --- | --- | --- | --- |
-| committed | 344 | 554 | n/a | n/a | n/a | ignored |
+| orig | 344 | 554 | n/a | n/a | n/a | ignored |
 | fixed | 0 | 392 | 0 ms | 0 ms | 0 ms | 7 ms pulse |
 | cl | 0 | 0 | 2.2 ms (1–7) | 2.2 ms (1–7) | −6 to +6 ms | ignored |
 | run | 0 | 0 | 4.9 ms (3–9) | 5.2 ms (3–9) | −6 to +6 ms | ignored |
@@ -93,7 +98,7 @@ samples. Width error is output pulse width minus keyed width.
 | hold, D=4 | 0 | 208 | 5 ms (5–5) | 7.3 ms (5–11) | 0 to +6 ms | 1 ms pulse |
 | hold, D=5, CONFIRM | 0 | 18 | 6 ms (6–6) | 8.3 ms (6–12) | 0 to +6 ms | ignored |
 
-- **committed:** bounce and spikes pass through. Delay figures can't be paired
+- **orig:** bounce and spikes pass through. Delay figures can't be paired
   because of the extra edges.
 - **fixed:** adds no delay and removes bounce, but every spike gets through,
   stretched to the 7-sample lockout. A spike during key-down also gets through,
@@ -183,7 +188,7 @@ Seed 1, 150 elements, threshold 1.25 V, no spikes:
 
 | Design | `short`: extra edges | press delay, mean (range) | width error | `long`: extra edges | press delay, mean (range) |
 | --- | --- | --- | --- | --- | --- |
-| committed | 0 | 1.72 ms (1.11–2.56) | −0.7 to +6.1 ms | 120 | n/a |
+| orig | 0 | 1.72 ms (1.11–2.56) | −0.7 to +6.1 ms | 120 | n/a |
 | comment's intent (`fixed`) | 0 | 0.72 ms (0.11–1.56) | +0.3 to +7.1 ms | 0 | 0.91 ms (0.13–4.47) |
 | confirm 2, lock out 6 | 0 | 1.74 ms (1.11–3.79) | −0.2 to +7.1 ms | 0 | 2.19 ms (1.13–7.06) |
 | integrator 0..4 | 0 | 3.72 ms (3.11–4.56) | +0.3 to +7.1 ms | 0 | 4.56 ms (3.13–9.06) |
@@ -193,7 +198,7 @@ Seed 1, 150 elements, threshold 1.25 V, no spikes:
 - The RC already removes press-bounce gaps, so on `short` chatter every
   design's width error is the release re-contacts (up to the 6 ms burst), and
   the designs differ only in latency. `fixed` is the fastest.
-- The committed module's extra edges need gaps longer than the RC hides:
+- The original module's extra edges need gaps longer than the RC hides:
   none on `short` at 1.25 V or 1.7 V, 16 at 0.8 V; 52 to 172 on `long`.
 - Equal delay gains nothing on width here and costs latency; on `long` it
   needs D=3.

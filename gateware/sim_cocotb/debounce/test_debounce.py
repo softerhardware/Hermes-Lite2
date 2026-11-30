@@ -3,8 +3,9 @@
 All designs have debounce.v's ports and sample pb once per msec_pulse. DUT
 selects which one is simulated (see the Makefile):
 
-  committed   rtl/debounce.v as it is: stable = (&h) | (|h), which is |h
-  fixed       the same file with stable = (&h) | ~(|h), what its comment
+  orig        candidates/debounce_orig.v, rtl/debounce.v before the fix:
+              stable = (&h) | (|h), which is |h
+  fixed       rtl/debounce.v: stable = (&h) | ~(|h), what its comment
               describes: "immediate response if last signal stabilized"
   cl          candidates/debounce_cl.v: confirm 2 samples, then lock out 6
   run         candidates/debounce_run.v: switch after 4 agreeing samples
@@ -27,7 +28,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge
 
-DUT = os.environ.get("DUT", "committed")
+DUT = os.environ.get("DUT", "fixed")
 MS_CLOCKS = 8          # clocks per msec_pulse; the RTL only acts on pulses
 HISTORY = 6
 
@@ -35,7 +36,7 @@ HISTORY = 6
 # ------------------------------------------------------------------- models
 
 class ShiftHistory:
-    """rtl/debounce.v, committed (fixed=False) or corrected (fixed=True)."""
+    """rtl/debounce.v, before the fix (fixed=False) or as it is now (fixed=True)."""
 
     def __init__(self, fixed):
         self.fixed = fixed
@@ -129,7 +130,7 @@ HOLD_D = int(os.environ.get("HOLD_D", "4"))
 HOLD_CONFIRM = int(os.environ.get("HOLD_CONFIRM", "1"))
 
 MODELS = {
-    "committed": lambda: ShiftHistory(fixed=False),
+    "orig": lambda: ShiftHistory(fixed=False),
     "fixed": lambda: ShiftHistory(fixed=True),
     "cl": ConfirmLockout,
     "run": RunLength,
@@ -363,7 +364,7 @@ def keying_metrics(out, marks):
 # Which properties each design has; property tests are expect_fail otherwise.
 EXPECT = {
     #             bounce  immediate  realistic  spikes  width
-    "committed": (False,  False,     False,     False,  False),
+    "orig":      (False,  False,     False,     False,  False),
     "fixed":     (True,   True,      True,      False,  True),
     "cl":        (True,   False,     True,      True,   False),
     "run":       (True,   False,     True,      True,   False),
