@@ -307,7 +307,7 @@ always @* begin
   led_saturate = 1'b0;
 
   if (qmillisec_count == 10'd0) begin
-    qmillisec_count_next = 10'd625;
+    qmillisec_count_next = 10'd624;	// 625 clocks of 2.5 MHz: 624 down to 0
     qmsec_pulse = 1'b1;
 
     millisec_count_next = millisec_count - 2'd1;
