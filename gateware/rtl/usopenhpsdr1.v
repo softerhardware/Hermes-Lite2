@@ -136,7 +136,7 @@ always @(posedge clk) begin
     case (cmd_addr)
       CMDA_GENERAL: begin
         // Shift no of receivers by speed
-        set_bs_cnt <= ((cmd_data[7:3] + 1'b1) << cmd_data[25:24]);
+        set_bs_cnt <= ((cmd_data[6:3] + 1'b1) << cmd_data[25:24]);
       end
 
       CMDA_VNA_TXGAIN: begin
