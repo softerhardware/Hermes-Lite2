@@ -221,8 +221,10 @@ always @(*) begin
       // factory image and must never be erased or written, so slot 0 in the
       // command maps to slot 2 (0x100000). This also preserves older clients
       // that send no slot field at all.
-      if (|eth_data[6:5]) asmi_addr_slot_next = eth_data[6:5];
-      else                asmi_addr_slot_next = 2'd2;
+      //if (|eth_data[6:5]) asmi_addr_slot_next = eth_data[6:5];
+      //else                asmi_addr_slot_next = 2'd2;
+      // Always send the address
+      asmi_addr_slot_next = eth_data[6:5];
       if (eth_data[4:0] == 5'h01) begin
         state_next = ASMI_CNT3;
       end
