@@ -1234,6 +1234,7 @@ generate case (ASMII)
       .send_more_ACK(usethasmi_ack),
       .num_blocks(asmi_cnt),
       .asmi_addr_slot(asmi_addr_slot),
+      .factory( (~io_phone_tip & ~io_phone_ring) ),
       .NCONFIG(asmi_reconfig)
     );
 
@@ -1253,6 +1254,45 @@ generate case (ASMII)
     assign usethasmi_erase_done = 1'b0;
     assign usethasmi_send_more = 1'b0;
     assign dsethasmi_erase_ack = 1'b1;
+
+    // Minimal remote update (see remoteupdatecore.pdf, section 1.5,
+    // Cyclone IV): no ASMI path, so there is no EEPROM programming and
+    // no parameter reads or writes. The core is used only to:
+    //
+    //   - reconfig: driven directly by hl2_reset. Asserting reconfig
+    //     starts a logic-triggered reconfiguration (runconfig_source)
+    //     that reloads the current boot address. The core ignores
+    //     reconfig while busy, but busy can never assert here because
+    //     read_param and write_param are tied low, and control.v holds
+    //     hl2_reset high until the reconfiguration completes.
+    //
+    //   - reset_timer: a free-running toggle. The user watchdog is
+    //     reset on a falling edge of reset_timer, so this square wave
+    //     prevents watchdog timeouts from forcing a reconfiguration.
+    //
+    // param, data_in and read_source are don't-care without reads or
+    // writes and are tied low; busy and data_out are unused.
+
+    logic reset_timer = 1'b0;
+
+    always @(posedge clk_ctrl) begin
+      reset_timer <= ~reset_timer;
+    end
+
+    altera_remote_update_core remote_update_core_i (
+      .busy        (),
+      .clock       (clk_ctrl      ),
+      .ctl_nupdt   (1'b0          ),
+      .data_in     (24'h0         ),
+      .data_out    (),
+      .param       (3'b000        ),
+      .read_param  (1'b0          ),
+      .read_source (2'b00         ),
+      .reconfig    (hl2_reset     ),
+      .reset       (~ethpll_locked),
+      .reset_timer (reset_timer   ),
+      .write_param (1'b0          )
+    );
 
   end
 endcase

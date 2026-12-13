@@ -535,7 +535,7 @@ class HermesLite:
     self.write_eeprom(0x0c,b0)
     self.write_eeprom(0x0d,b1)
 
-  def update_gateware(self,filename,filename_checks=True,slot=0):
+  def update_gateware_slot(self,filename,filename_checks=True,slot=0):
     """Program gateware with .rbf file into user slot 1, 2 or 3. Slot N is
     programmed at flash address N<<19. Slot 0 holds the factory image and can
     never be written. The default of 0 selects the slot used by older software
@@ -546,7 +546,12 @@ class HermesLite:
     if slot not in (0,1,2,3):
       print("ERROR: Gateware slot must be 0 (default), 1, 2 or 3.")
       return
-    slot_field = (slot if slot != 0 else 2) << 5
+    ##if slot == 0:
+    ##  print("ERROR: Programming the factory image in slot 0 is not yet supported.")
+    ##  return
+    ##if slot == 2: slot = 0
+    ##slot_field = (slot if slot != 0 else 2) << 5
+    slot_field = slot << 5
     if filename_checks and filename.split(".")[1] != "rbf":
       print("ERROR: File {} must have .rbf extension.".format(filename))
       return
@@ -598,10 +603,63 @@ class HermesLite:
     print("")
     print("SUCCESS: Wait for HL2 to restart.")
 
+  def update_gateware(self,filename,filename_checks=True):
+    """Program gateware with .rbf file"""
+    if filename_checks and filename.split(".")[1] != "rbf":
+      print("ERROR: File {} must have .rbf extension.".format(filename))
+      return
+    if not os.path.exists(filename):
+      print("ERROR: Could not open file {}.".format(filename))
+      return
+    resp = self.response()
+    if resp == None:
+      print("ERROR: No HL2 found.")
+      return
+    if resp.type != 2:
+      print("ERROR: HL2 must not be running for gateware update. Response type was {}.".format(resp.type))
+      return
+    if filename_checks and "hl2b{}".format(resp.board_id) not in filename:
+      print("ERROR: Running HL2 board ID of {0} does not match filename {1}".format(resp.board_id,filename))
+      return
+    with open(filename, "rb") as fp:
+      if fp.read(36) != bytes(([0xff]*32)+[0x6a,0xf7,0xf7,0xf7]):
+        print("ERROR: Unexpected file header. Make sure you are using a valid .rbf file.")
+        return
+      fp.seek(0)
+      size = os.stat(filename).st_size
+      ## Based on Quisk code by Jim N2ADR
+      blocks = (size + 255) // 256
+      print("Erase old program...")
+      resp = self._send(bytes([0xef,0xfe,0x03,0x02]+([0x00]*56)),port=1024,timeout=10.0,attempts=1)
+      if resp == None:
+        print("ERROR: No response from HL2 for erase.")
+        return
+      if resp.type != 3:
+        print("ERROR: Unexpected response type {} for erase".format(resp.type))
+        return
+      print("Programming.",end="",flush=True)
+      cmd = bytes([0xef,0xfe,0x03,0x01,(blocks>>24)&0xff,(blocks>>16)&0xff,(blocks>>8)&0xff,blocks&0xff])
+      for block in range(blocks):
+        print(".",end="",flush=True)
+        prog = fp.read(256)
+        if block == blocks - 1: # last block may have an odd number of bytes
+          prog = prog + bytearray(b"\xFF" * (256 - len(prog)))
+        if len(prog) != 256:
+          print ("ERROR: Read wrong number of bytes for block.", block)
+          return
+        resp = self._send(cmd+prog,port=1024,timeout=10.0,attempts=1)
+        if resp == None:
+          print("ERROR: No response from HL2 for block {}.".format(block))
+          return
+        if resp.type != 4:
+          print("ERROR: Unspected response type {} for program.".format(resp.type))
+    print("")
+    print("SUCCESS: Wait for HL2 to restart.")
+
   def update_gateware_github(self,version='',delete=True,slot=0):
     """Update the gateware given a version string. Version set to 'stable/20200529_71p3/hl2b5up_main/hl2b5up_main.rbf'
     will update to that stable version. slot is the user gateware slot, see
-    update_gateware()."""
+    update_gateware_slot()."""
     urlroot = "https://github.com/softerhardware/Hermes-Lite2/raw/master/gateware/bitfiles/"
     if version == '':
       try:
@@ -617,7 +675,7 @@ class HermesLite:
         with tempfile.NamedTemporaryFile(delete=delete) as tmp_file:
             shutil.copyfileobj(response, tmp_file)
             print("Copied {0} to {1}".format(u,tmp_file.name))
-            self.update_gateware(tmp_file.name,filename_checks=False,slot=slot)
+            self.update_gateware_slot(tmp_file.name,filename_checks=False,slot=slot)
     except urllib.error.HTTPError:
       print("ERROR: Bad URL {}.".format(u))
 
@@ -630,6 +688,21 @@ class HermesLite:
     cmd = bytes([0x00,0x00,0x00,0x01])
     res = self._send(bytes([0xef,0xfe,0x05,0x7f,addr<<1])+cmd+bytes([0x0]*51),attempts=1)
     return res
+
+  def reboot_to_slot(self,slot):
+    """Reboots to gateware in select slot
+    0 is factory rescue image
+    1,2,3 are user images"""
+    if slot not in (0,1,2,3):
+      print("ERROR: Gateware slot must be 0 (default), 1, 2 or 3.")
+      return
+    ## For backwards compatibility, slot 2, the old default slot, is encoded as 0
+    ## factory image in slot 0 is encoded as 2
+    if slot == 0: slot = 2
+    elif slot ==2: slot = 0
+    self.write_versa5(0x80,slot)
+    time.sleep(0.1)
+    self.reboot()
 
   def write_ioboard(self,addr,data):
     """Write to N2ADR IO board Pico via i2c."""
