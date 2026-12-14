@@ -39,6 +39,12 @@ logic        data_out_last;
 
 logic [3:0]  state, next_state;
 logic [3:0]  msbnibble;
+logic        missed_ack;
+// Sticky for one ADC sequence: any missed acknowledge (the ADC missing an
+// address written or read, e.g. reset or brownout during the T/R switching
+// disturbance) poisons the whole transfer, so its bytes must not reach the
+// channel registers.
+logic        ack_missed;
 
 i2c_master i2c_master_i (
   .clk(clk),
@@ -81,7 +87,7 @@ i2c_master i2c_master_i (
   .busy(),
   .bus_control(),
   .bus_active(),
-  .missed_ack(),
+  .missed_ack(missed_ack),
 
   /*
    * Configuration
@@ -171,7 +177,19 @@ end
 
 
 always @(posedge clk) begin
-  if (data_out_valid) begin
+  if (rst) begin
+    ack_missed <= 1'b0;
+  end else if (state == WAIT && next_state == WRITE0) begin
+    ack_missed <= 1'b0;            // starting a fresh sequence
+  end else if (missed_ack) begin
+    ack_missed <= 1'b1;            // a NACK anywhere in the sequence poisons it
+  end
+end
+
+always @(posedge clk) begin
+  // Discard the poisoned sequence's bytes and hold the last good values.
+  // The state machine still runs on to READ7 so i2c_master issues its STOP.
+  if (data_out_valid && ~ack_missed) begin
     if (~state[0]) msbnibble <= data_out[3:0];
 
     case(state)
